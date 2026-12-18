@@ -66,7 +66,7 @@ export function viewFor(state: GameState, playerId: string | null): PlayerView {
     discard: state.discard,
     cradleCount: state.cradle.length,
     turn: state.turn,
-    chain: state.chain,
+    chain: state.winners ? null : state.chain,
     prompt: state.prompt ? promptView(state.prompt, me ? me.id : null) : null,
     winners: state.winners,
     stats: state.stats,
