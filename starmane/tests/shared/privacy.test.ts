@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { apply, type Action } from '../../src/shared/engine';
 import type { GameEvent } from '../../src/shared/events';
 import { filterEvent } from '../../src/shared/privacy';
-import type { CardRef, GameState } from '../../src/shared/types';
+import type { CardRef, GameState, Uid } from '../../src/shared/types';
 import { viewFor } from '../../src/shared/view';
-import { scenario } from './helpers';
+import { BOT_GAMES, playBotGame, scenario } from './helpers';
 
 const cA: CardRef = { uid: 'c1', def: 'pebble' };
 const cB: CardRef = { uid: 'c2', def: 'cinder' };
@@ -93,5 +93,78 @@ describe('viewFor after the game ends', () => {
     s.winners = ['p0'];
     expect(viewFor(s, 'p0').chain).toBeNull();
     expect(viewFor(s, null).chain).toBeNull();
+  });
+});
+
+/** Cards everyone can see: Stables, discard, Cradle and chain. */
+const publicUids = (s: GameState): Uid[] =>
+  [...s.players.flatMap((p) => p.stable), ...s.discard, ...s.cradle, ...(s.chain ?? []).map((item) => item.card)].map(
+    (c) => c.uid,
+  );
+
+/** Keys whose string values are never card uids. */
+const NOT_UIDS = new Set(['type', 'def', 'name', 'kind', 'purpose', 'reason']);
+
+/** Calls `found` with every string in `x` that could be a card uid. */
+function eachString(x: unknown, found: (s: string) => void, key = ''): void {
+  if (typeof x === 'string') {
+    if (!NOT_UIDS.has(key)) found(x);
+  } else if (Array.isArray(x)) {
+    for (const v of x) eachString(v, found, key);
+  } else if (typeof x === 'object' && x !== null) {
+    for (const k in x) eachString((x as Record<string, unknown>)[k], found, k);
+  }
+}
+
+describe('privacy over bot games', () => {
+  it('no event or view shows a viewer a card in another hand or the deck', { timeout: 20_000 }, () => {
+    const leaks: string[] = [];
+    let hiddenEvents = 0;
+    for (const { seed, players } of BOT_GAMES.slice(0, 100)) {
+      const viewers: (string | null)[] = [...Array.from({ length: players }, (_, i) => `p${i}`), null];
+      const check = (before: GameState | null, after: GameState, events: GameEvent[]) => {
+        const states = before ? [before, after] : [after];
+        // Public at some point in the step: in a public zone before or after, or reshuffled from the discard
+        // (every card in the deck after a reshuffle, and every card drawn after it, came from the discard).
+        const seen = new Set(states.flatMap(publicUids));
+        const reshuffle = events.findIndex((e) => e.type === 'deckReshuffled');
+        if (reshuffle >= 0) {
+          for (const c of after.deck) seen.add(c.uid);
+          for (const e of events.slice(reshuffle)) if (e.type === 'drew') for (const c of e.cards ?? []) seen.add(c.uid);
+        }
+        // Who held each never-public card, before or after the step: a player, or null for the deck.
+        const holders = new Map<Uid, Set<string | null>>();
+        const hold = (uid: Uid, who: string | null) => {
+          if (seen.has(uid)) return;
+          if (!holders.has(uid)) holders.set(uid, new Set());
+          holders.get(uid)!.add(who);
+        };
+        for (const s of states) {
+          for (const p of s.players) for (const c of p.hand) hold(c.uid, p.id);
+          for (const c of s.deck) hold(c.uid, null);
+        }
+        for (const viewer of viewers) {
+          // Hidden from the viewer: a never-public card that was not in their own hand before or after the step.
+          for (const e of events)
+            eachString(filterEvent(e, viewer), (u) => {
+              const who = holders.get(u);
+              if (who && !(viewer !== null && who.has(viewer))) leaks.push(`seed ${seed}: ${e.type} shows ${u} to ${viewer}`);
+            });
+          // The view the server sends next shows no other hand and no deck card.
+          const secret = new Set(
+            [...after.players.filter((p) => p.id !== viewer).flatMap((p) => p.hand), ...after.deck].map((c) => c.uid),
+          );
+          eachString(viewFor(after, viewer), (u) => {
+            if (secret.has(u)) leaks.push(`seed ${seed}: the view shows ${u} to ${viewer}`);
+          });
+        }
+        hiddenEvents += events.filter((e) => e.type === 'drew' || e.type === 'tookRandom').length;
+      };
+      const { start } = playBotGame({ seed, players, onStep: ({ before, after, events }) => check(before, after, events) });
+      check(null, start.state, start.events);
+    }
+    expect(leaks.slice(0, 10)).toEqual([]);
+    // The games really produced hidden-card events to check.
+    expect(hiddenEvents).toBeGreaterThan(1000);
   });
 });

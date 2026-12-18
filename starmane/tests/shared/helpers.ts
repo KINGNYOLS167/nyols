@@ -1,6 +1,9 @@
+import { botDecide } from '../../src/shared/bot';
 import { FOALS, type CardDefId } from '../../src/shared/cards';
-import { run } from '../../src/shared/engine';
+import { apply, createGame, run, type Action } from '../../src/shared/engine';
 import type { GameEvent } from '../../src/shared/events';
+import { timeoutActions } from '../../src/shared/legal';
+import { makeRng } from '../../src/shared/rng';
 import type { CardRef, GameState, PlayerState, PlayerStats } from '../../src/shared/types';
 
 export interface ScenarioSpec {
@@ -83,4 +86,76 @@ export function scenario(spec: ScenarioSpec, events: GameEvent[] = []): GameStat
   };
   run(state, events);
   return state;
+}
+
+/** The fuzz run's games: seeds 1000.., 2 to 6 players in turn. Other property tests use the first of them. */
+export const BOT_GAMES = Array.from({ length: 300 }, (_, i) => ({ seed: 1000 + i, players: 2 + (i % 5) }));
+
+/** One accepted action in a bot game. */
+export interface GameStep {
+  player: string;
+  action: Action;
+  /** The action came from timeoutActions rather than botDecide. */
+  timedOut: boolean;
+  before: GameState;
+  after: GameState;
+  events: GameEvent[];
+}
+
+export interface BotGameSpec {
+  seed: number;
+  /** 2 to 6, ids 'p0'..'pN'. */
+  players: number;
+  /** Chance that a prompt times out instead of the bots answering it. Default 0: only when no bot acts. */
+  timeoutChance?: number;
+  /** The game fails if it needs more actions than this. Default 3000. */
+  maxActions?: number;
+  /** Called after every accepted action. */
+  onStep?: (step: GameStep) => void;
+}
+
+/**
+ * Plays a seeded game with a bot in every seat. At each prompt the first waiting player (seat order) whose
+ * bot answers acts; when no bot acts, or by `timeoutChance`, the prompt's timeout actions are applied instead.
+ * Throws if any action is rejected or the game runs past `maxActions`.
+ */
+export function playBotGame(spec: BotGameSpec): {
+  start: { state: GameState; events: GameEvent[] };
+  end: GameState;
+  actions: number;
+} {
+  const { seed, timeoutChance = 0, maxActions = 3000, onStep } = spec;
+  const ids = Array.from({ length: spec.players }, (_, i) => `p${i}`);
+  const start = createGame(
+    ids.map((id, i) => ({ id, name: `P${i}` })),
+    seed,
+  );
+  const rng = makeRng(seed * 31 + 7);
+  let state = start.state;
+  let actions = 0;
+  while (!state.winners) {
+    const prompt = state.prompt;
+    if (!prompt) throw new Error(`seed ${seed}: no prompt and no winners`);
+    const waiting = prompt.kind === 'respond' ? prompt.eligible.filter((id) => !prompt.passed.includes(id)) : [prompt.player];
+    let moves: { player: string; action: Action; timedOut: boolean }[] = [];
+    if (rng.next() >= timeoutChance) {
+      for (const player of waiting) {
+        const action = botDecide(state, player, rng);
+        if (action) {
+          moves = [{ player, action, timedOut: false }];
+          break;
+        }
+      }
+    }
+    if (moves.length === 0) moves = timeoutActions(state).map((m) => ({ ...m, timedOut: true }));
+    if (moves.length === 0) throw new Error(`seed ${seed}: nobody can answer prompt ${prompt.kind}`);
+    for (const move of moves) {
+      if (++actions > maxActions) throw new Error(`seed ${seed}: no winner after ${maxActions} actions`);
+      const r = apply(state, move.player, move.action);
+      if (!r.ok) throw new Error(`seed ${seed}: ${move.player} ${JSON.stringify(move.action)} rejected: ${r.error}`);
+      onStep?.({ ...move, before: state, after: r.state, events: r.events });
+      state = r.state;
+    }
+  }
+  return { start, end: state, actions };
 }
