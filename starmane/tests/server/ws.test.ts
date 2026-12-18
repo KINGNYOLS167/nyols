@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
+import { connect as tcp } from 'node:net';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { ClientMsg, ServerMsg } from '../../src/shared/protocol';
@@ -145,6 +146,34 @@ describe('websocket server', () => {
     const back = await ben2.next('joined');
     expect(back.you).toBe(bj.you);
     expect((await ben2.next('game')).view.you).toBe(bj.you);
+  });
+});
+
+describe('crash hardening', () => {
+  it('a peer reset during a refused upgrade does not crash the server', async () => {
+    const { port } = await boot();
+    for (let i = 0; i < 5; i++) {
+      const raw = tcp(port, '127.0.0.1');
+      raw.on('error', () => {});
+      raw.write('GET /nope HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+      raw.resetAndDestroy();
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await get(port, '/healthz')).body).toBe('ok');
+  });
+
+  it('a failure while closing a connection does not crash the server', async () => {
+    const s = await startServer({
+      port: 0,
+      staticDir,
+      manager: { handle: () => {}, close: () => { throw new Error('boom'); } },
+    });
+    servers.push(s);
+    const c = await connect(s.port);
+    c.ws.close();
+    await new Promise((r) => c.ws.once('close', r));
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await get(s.port, '/healthz')).body).toBe('ok');
   });
 });
 

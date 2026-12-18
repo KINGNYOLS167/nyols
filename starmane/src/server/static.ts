@@ -102,10 +102,12 @@ function parseMessage(data: RawData): ClientMsg | string {
 export async function startServer(opts: {
   port: number;
   staticDir?: string;
+  /** Replaces the default RoomManager (tests inject a failing one). */
+  manager?: Pick<RoomManager, 'handle' | 'close'>;
 }): Promise<{ port: number; close(): Promise<void> }> {
   const dir = opts.staticDir ?? defaultStaticDir();
   const root = existsSync(dir) ? resolve(dir) : null;
-  const manager = new RoomManager();
+  const manager = opts.manager ?? new RoomManager();
   const http = createServer((req, res) => {
     try {
       handleHttp(root, req, res);
@@ -119,8 +121,9 @@ export async function startServer(opts: {
   http.on('upgrade', (req, socket, head) => {
     const path = (req.url ?? '').split(/[?#]/)[0];
     if (path !== '/ws') {
-      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      socket.destroy();
+      // Node drops its own socket error listener on upgrade, so a peer reset must not go unhandled.
+      socket.on('error', () => {});
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
@@ -161,7 +164,13 @@ export async function startServer(opts: {
         conn.send({ t: 'error', message: 'Something went wrong' });
       }
     });
-    ws.on('close', () => manager.close(conn));
+    ws.on('close', () => {
+      try {
+        manager.close(conn);
+      } catch (err) {
+        console.error('Closing a connection failed', err);
+      }
+    });
   });
 
   const heartbeat = setInterval(() => {
