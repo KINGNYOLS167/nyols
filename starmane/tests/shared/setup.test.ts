@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CARDS } from '../../src/shared/cards';
+import { CARDS, DECK_LIST } from '../../src/shared/cards';
+import { makeRng } from '../../src/shared/rng';
 import { setupGame } from '../../src/shared/setup';
 
 const mk = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 'abcdef'[i], name: `P${i}` }));
@@ -46,6 +47,22 @@ describe('setupGame', () => {
       smallest.add([...all].sort((x, y) => (x.uid < y.uid ? -1 : 1))[0].def);
     }
     expect(smallest.size).toBeGreaterThan(1);
+  });
+
+  it('draws uids only after shuffling, so uid order carries no identity', () => {
+    for (const seed of [1, 2, 3, 40]) {
+      const rng = makeRng(seed);
+      const shuffled = rng.shuffle([...DECK_LIST]);
+      const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+      let first = '';
+      for (let i = 0; i < 4; i++) first += chars[rng.int(chars.length)];
+      const s = setupGame(mk(2), seed);
+      const all = [...s.players.flatMap((p) => p.hand), ...s.deck];
+      expect(all.map((c) => c.def).sort()).toEqual([...DECK_LIST].sort());
+      // The first uid drawn is the stream position right after the shuffle.
+      expect(s.players[0].hand[0].uid).toBe(first);
+      expect(s.players[0].hand[0].def).toBe(shuffled[0]);
+    }
   });
 
   it('rejects bad player counts', () => {

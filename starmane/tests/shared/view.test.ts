@@ -40,6 +40,10 @@ describe('viewFor', () => {
     s.prompt = { id: 2, kind: 'respond', eligible: ['a', 'c'], passed: ['c'] };
     expect(viewFor(s, 'a').prompt!.forYou).toBe(true);
     expect(viewFor(s, 'b').prompt).toMatchObject({ forYou: false, eligible: ['a', 'c'], passed: ['c'] });
+    const pv = viewFor(s, 'b').prompt!;
+    // Type-level: narrowing on kind exposes variant fields without casts.
+    const eligible = pv.kind === 'respond' ? pv.eligible : [];
+    expect(eligible).toEqual(['a', 'c']);
   });
 
   it('win target is 7, or 6 with six players, plus 1 per Fog of Doubt', () => {

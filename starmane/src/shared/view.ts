@@ -1,7 +1,10 @@
 import { CARDS, isUnicornKind } from './cards';
-import type { CardRef, ChainItem, GameState, PlayerState, PlayerStats, Prompt } from './types';
+import type { CardRef, ChainItem, GameState, PlayerState, PlayerStats, Prompt, Target } from './types';
 
-export type PromptView = Omit<Prompt, 'options'> & { options?: unknown; forYou: boolean };
+type WithoutOptions<P> = P extends unknown ? Omit<P, 'options'> & { options?: Target[] } : never;
+
+/** The prompt with `options` present only when it is addressed to the viewer. */
+export type PromptView = WithoutOptions<Prompt> & { forYou: boolean };
 
 export interface PlayerView {
   you: string | null;
