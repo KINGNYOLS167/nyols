@@ -4,6 +4,8 @@ import { RoomManager, type Conn } from '../../src/server/rooms';
 import { CARDS } from '../../src/shared/cards';
 import type { Action } from '../../src/shared/engine';
 import type { ClientMsg, Emote, LobbyView, ServerMsg } from '../../src/shared/protocol';
+import { makeRng, type RngState } from '../../src/shared/rng';
+import type { CardRef } from '../../src/shared/types';
 import type { PlayerView } from '../../src/shared/view';
 
 /** A clock that moves only when told to, firing due timers earliest first (ties in the order they were set). */
@@ -73,10 +75,19 @@ interface Player {
   code: string;
 }
 
-/** A room manager on a fake clock whose rooms all use `seed`. */
-function setup(seed = 1) {
+/** A fixed sequence of game seeds, so tests replay the same games. */
+const seedSequence = (from: number) => {
+  let n = 0;
+  return (): RngState => makeRng(from * 1000 + ++n).state();
+};
+
+/**
+ * A room manager on a fake clock whose rooms all use room seed `seed`. Games are seeded by `game`, by default
+ * a fixed sequence; pass null for the manager's own default.
+ */
+function setup(seed = 1, game: (() => RngState) | null = seedSequence(seed)) {
   const clock = new FakeClock();
-  const rooms = new RoomManager(clock, () => seed);
+  const rooms = new RoomManager(clock, game ? { room: () => seed, game } : { room: () => seed });
   const conn = (): TestConn => new TestConn(clock);
   const send = (c: TestConn, m: ClientMsg): void => rooms.handle(c, m);
   /** Sends a create, join or rejoin, which must seat the player. */
@@ -94,8 +105,8 @@ function setup(seed = 1) {
 type Game = ReturnType<typeof setup> & { seats: Player[] };
 
 /** A started game: `humans` players (the first is host) then `bots` bots, in seat order. */
-function started(seed: number, humans = 2, bots = 0): Game {
-  const g = setup(seed);
+function started(seed: number, humans = 2, bots = 0, game?: () => RngState): Game {
+  const g = setup(seed, game);
   const seats = [g.create('Ann')];
   for (let i = 1; i < humans; i++) seats.push(g.join(seats[0].code, `P${i}`));
   for (let i = 0; i < bots; i++) g.send(seats[0].conn, { t: 'addBot' });
@@ -545,7 +556,9 @@ describe('bots and timers', () => {
   });
 
   it('rematch returns everyone to a new game with the same seats', () => {
-    const g = started(7, 2, 1);
+    const seeds = seedSequence(7);
+    let games = 0;
+    const g = started(7, 2, 1, () => (games++, seeds()));
     const [ann, ben] = g.seats;
     g.send(ann.conn, { t: 'rematch' });
     expect(ann.conn.last('error').message).toBe('The game is not over yet');
@@ -564,6 +577,27 @@ describe('bots and timers', () => {
     for (const p of msg.view.players) expect(p.stable).toHaveLength(1);
     expect(msg.view.hand).not.toEqual(finalHand);
     expect(msg.deadline).toBe(g.clock.now() + 75_000);
+    // A fresh seed for the new game.
+    expect(games).toBe(2);
+  });
+
+  it("each game's seed is independent of the room rng", () => {
+    /** Ann's opening hand in a 2-player game. */
+    const deal = (g: ReturnType<typeof setup>): CardRef[] => {
+      const ann = g.create();
+      g.join(ann.code);
+      g.send(ann.conn, { t: 'start' });
+      return view(ann).hand;
+    };
+    const a: RngState = [11, 22, 33, 44];
+    const b: RngState = [11, 22, 33, 45];
+    // The deal follows the game seed alone, whatever the room rng.
+    expect(deal(setup(1, () => a))).toEqual(deal(setup(2, () => a)));
+    expect(deal(setup(1, () => a))).not.toEqual(deal(setup(1, () => b)));
+
+    // By default the seed comes from the OS: two rooms with the same room rng deal differently.
+    const g = setup(1, null);
+    expect(deal(g)).not.toEqual(deal(g));
   });
 
   it('back to the lobby after a game keeps the seats', () => {

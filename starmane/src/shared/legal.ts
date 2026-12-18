@@ -1,7 +1,7 @@
 /** What a player may do at the current prompt, what happens when its timer runs out, and how long that is. */
 import { isCancel } from './chain';
 import type { Action } from './engine';
-import { makeRng } from './rng';
+import { makeRng, type Rng, type RngState } from './rng';
 import { playerById } from './stepkit';
 import { targetsFor } from './targets';
 import type { GameState, Prompt } from './types';
@@ -83,6 +83,17 @@ export function legalActions(state: GameState, playerId: string): Action[] {
 }
 
 /**
+ * A generator for timeout picks: a copy of the game rng state with the prompt id mixed into its first word,
+ * run 12 rounds so the change spreads through all four words before any pick is made.
+ */
+function timeoutRng(game: RngState, promptId: number): Rng {
+  const [a, b, c, d] = game;
+  const rng = makeRng([(a ^ Math.imul(promptId, 0x9e3779b1)) >>> 0, b, c, d]);
+  for (let i = 0; i < 12; i++) rng.next();
+  return rng;
+}
+
+/**
  * What to apply, in order, when the prompt's timer runs out: draw (or end the turn after a play), pass for
  * everyone still eligible, decline an optional choice or take a random option, discard random cards.
  * Pure: random picks come from the game rng state mixed with the prompt id, so a public timeout pick does not
@@ -92,7 +103,7 @@ export function timeoutActions(state: GameState): { player: string; action: Acti
   const prompt = state.prompt;
   if (state.winners || !prompt) return [];
   const promptId = prompt.id;
-  const rng = makeRng((state.rng ^ Math.imul(promptId, 0x9e3779b1)) >>> 0);
+  const rng = timeoutRng(state.rng, promptId);
   switch (prompt.kind) {
     case 'action':
       return [{ player: prompt.player, action: { type: prompt.canDraw ? 'draw' : 'end', promptId } }];

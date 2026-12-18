@@ -3,6 +3,7 @@ import { CARDS, type CardDefId } from '../../src/shared/cards';
 import { handLimit } from '../../src/shared/effects';
 import { apply, createGame, run, type Action, type ApplyResult } from '../../src/shared/engine';
 import type { GameEvent } from '../../src/shared/events';
+import { makeRng } from '../../src/shared/rng';
 import type { GameState } from '../../src/shared/types';
 import { scenario } from './helpers';
 
@@ -249,13 +250,13 @@ describe('turn flow', () => {
     expect(r.state.deck).toHaveLength(1);
     const after = [...drawn, ...hand(r.state, 'p1'), ...r.state.deck].map((c) => c.uid);
     expect(after.sort()).toEqual([...pile].sort());
-    expect(r.state.rng).not.toBe(s.rng);
+    expect(r.state.rng).not.toEqual(s.rng);
   });
 
   it('the reshuffled order comes from the game rng', () => {
     const order = (rng: number) => {
       const s = scenario({ players: 2, deck: [], discard: SEVEN });
-      s.rng = rng;
+      s.rng = makeRng(rng).state();
       return ok(act(s, 'p0', { type: 'draw' })).state.deck.map((c) => c.def);
     };
     expect(order(1)).toEqual(order(1));

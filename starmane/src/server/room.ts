@@ -9,7 +9,7 @@ import type { GameEvent } from '../shared/events';
 import { promptTimeLimitMs, timeoutActions } from '../shared/legal';
 import { filterEvent } from '../shared/privacy';
 import { EMOTES, type ClientMsg, type Emote, type LobbyView, type ServerMsg } from '../shared/protocol';
-import { makeRng, type Rng } from '../shared/rng';
+import { makeRng, type Rng, type RngState } from '../shared/rng';
 import type { GameState, Prompt } from '../shared/types';
 import { viewFor } from '../shared/view';
 
@@ -24,6 +24,19 @@ export const systemClock: Clock = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
+
+/** 128 random bits from the OS: a game seed nobody can guess or work out from anything they are sent. */
+export function randomGameSeed(): RngState {
+  const bytes = randomBytes(16);
+  return [bytes.readUInt32LE(0), bytes.readUInt32LE(4), bytes.readUInt32LE(8), bytes.readUInt32LE(12)];
+}
+
+export interface RoomOptions {
+  /** Called once the room has had no human connected for 5 minutes and has stopped its timers. */
+  onDelete?: () => void;
+  /** Seeds each game, rematches included. Default randomGameSeed. */
+  gameSeed?: () => RngState;
+}
 
 const MAX_SEATS = 6;
 const NAME_MAX = 16;
@@ -75,8 +88,10 @@ function waitingOn(prompt: Prompt): string[] {
 export class Room {
   readonly code: string;
   private readonly clock: Clock;
+  /** Times the bots and breaks their ties. Never seeds a game: what players see of it would give the seed away. */
   private readonly rng: Rng;
   private readonly onDelete: () => void;
+  private readonly gameSeed: () => RngState;
   private readonly seats: Seat[] = [];
   private host = '';
   private phase: LobbyView['phase'] = 'lobby';
@@ -88,12 +103,13 @@ export class Room {
   private readonly botTimers = new Map<string, { promptId: number; handle: unknown }>();
   private deleteTimer: { handle: unknown } | null = null;
 
-  /** `onDelete` is called once the room has had no human connected for 5 minutes and has stopped its timers. */
-  constructor(code: string, clock: Clock, seed: number, onDelete: () => void = () => {}) {
+  /** `seed` seeds the room rng (bot timing and tie-breaks); games are seeded by `options.gameSeed`. */
+  constructor(code: string, clock: Clock, seed: number, options: RoomOptions = {}) {
     this.code = code;
     this.clock = clock;
     this.rng = makeRng(seed);
-    this.onDelete = onDelete;
+    this.onDelete = options.onDelete ?? (() => {});
+    this.gameSeed = options.gameSeed ?? randomGameSeed;
   }
 
   /**
@@ -298,7 +314,7 @@ export class Room {
     if (this.seats.length < 2) return 'You need at least 2 players to start';
     this.stopTimers();
     const players = this.seats.map((s) => ({ id: s.id, name: s.name }));
-    const { state, events } = createGame(players, this.rng.int(2 ** 32));
+    const { state, events } = createGame(players, this.gameSeed());
     this.phase = 'playing';
     this.sendLobby();
     this.advance(state, events);

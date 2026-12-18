@@ -1,10 +1,10 @@
 import { DECK_LIST, FOALS } from './cards';
-import { makeRng } from './rng';
+import { makeRng, type RngState } from './rng';
 import type { CardRef, GameState, PlayerState, PlayerStats } from './types';
 
 const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
-export function setupGame(players: { id: string; name: string }[], seed: number): GameState {
+export function setupGame(players: { id: string; name: string }[], seed: number | RngState): GameState {
   if (players.length < 2 || players.length > 6) throw new Error('Starmane needs 2 to 6 players');
   const rng = makeRng(seed);
   const defs = rng.shuffle([...DECK_LIST]);

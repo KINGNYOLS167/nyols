@@ -3,7 +3,7 @@ import { FOALS, type CardDefId } from '../../src/shared/cards';
 import { apply, createGame, run, type Action } from '../../src/shared/engine';
 import type { GameEvent } from '../../src/shared/events';
 import { timeoutActions } from '../../src/shared/legal';
-import { makeRng } from '../../src/shared/rng';
+import { makeRng, type RngState } from '../../src/shared/rng';
 import type { CardRef, GameState, PlayerState, PlayerStats } from '../../src/shared/types';
 
 export interface ScenarioSpec {
@@ -30,8 +30,8 @@ export interface ScenarioSpec {
    * 'startTurn': runs the start of the active player's turn (effects, win check, draw).
    */
   at?: 'action' | 'startTurn';
-  /** The game rng state, default 1. */
-  rng?: number;
+  /** Seeds the game rng (a number is expanded as makeRng does), default 1. */
+  rng?: number | RngState;
 }
 
 const FILLER: CardDefId[] = ['pebble', 'bramble', 'cinder', 'tidewhisk', 'dunemist', 'frostfern'];
@@ -80,7 +80,7 @@ export function scenario(spec: ScenarioSpec, events: GameEvent[] = []): GameStat
     steps: [spec.at === 'startTurn' ? { t: 'startTurn' } : { t: 'actionPrompt' }],
     winners: null,
     stats,
-    rng: spec.rng ?? 1,
+    rng: makeRng(spec.rng ?? 1).state(),
     nextPromptId: 1,
     eventSeq: 0,
   };

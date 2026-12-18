@@ -1,4 +1,5 @@
 import type { CardDefId } from './cards';
+import type { RngState } from './rng';
 
 export type Uid = string;
 export interface CardRef {
@@ -78,7 +79,7 @@ export interface GameState {
   steps: Step[];
   winners: string[] | null;
   stats: Record<string, PlayerStats>;
-  rng: number;
+  rng: RngState;
   nextPromptId: number;
   eventSeq: number;
 }

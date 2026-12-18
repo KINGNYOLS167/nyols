@@ -2,7 +2,7 @@ import { CARDS, isUnicornKind } from './cards';
 import { chainEffective, isCancel, resolveCancels, responders } from './chain';
 import { applyChoice, handLimit, resolveEffect, runStartEffect, startOfTurnSteps } from './effects';
 import type { GameEvent } from './events';
-import { makeRng } from './rng';
+import { makeRng, type RngState } from './rng';
 import { setupGame } from './setup';
 import { ask, emit, front, playerById, type Ctx } from './stepkit';
 import { sameTarget, targetsFor } from './targets';
@@ -188,7 +188,7 @@ export function run(state: GameState, events: GameEvent[]): void {
 
 export function createGame(
   players: { id: string; name: string }[],
-  seed: number,
+  seed: number | RngState,
 ): { state: GameState; events: GameEvent[] } {
   const state = setupGame(players, seed);
   const ctx: Ctx = { state, events: [], rng: makeRng(state.rng) };
