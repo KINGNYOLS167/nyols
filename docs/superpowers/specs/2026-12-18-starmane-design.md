@@ -114,7 +114,7 @@ Mythic unicorns (6 × 1 = 6):
 - **Whisperwing** (winged): at the start of your turn, you may move a Curse from your Stable to another player's Stable.
 - **Duchess Gilda** (golden crown, regal): when she enters your Stable, take a random card from another player's hand.
 - **Moonsong** (night-blue, lyre-shaped horn): when Moonsong enters your Stable, take a unicorn card from the discard pile into your hand.
-- **Rascal** (patchwork trickster with a bandana): when Rascal enters your Stable, destroy a Blessing or Curse in any Stable.
+- **Rascal** (patchwork trickster with a bandana): when Rascal enters your Stable, you may destroy a Blessing or Curse in any Stable.
 
 Spells (16):
 - **Starfall** ×3: destroy a unicorn in another player's Stable.
