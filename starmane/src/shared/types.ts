@@ -32,8 +32,21 @@ export interface ChainItem {
   target?: Target;
 }
 
-/** Open shape; Task 3 narrows it to a union of concrete steps. */
-export type Step = { t: string } & Record<string, unknown>;
+/**
+ * One unit of pending engine work, run front-first by the engine. Serializable.
+ * Each kind has exactly one handler in engine.ts; adding a kind here requires adding its handler.
+ */
+export type Step =
+  /** Start of turn: effects, win check, draw 1, action prompt. */
+  | { t: 'startTurn' }
+  | { t: 'draw'; player: string; n: number }
+  | { t: 'actionPrompt' }
+  /** After a played card resolved (play already counted): another action if plays are left, else end of turn. */
+  | { t: 'afterPlay' }
+  /** End of turn: discard down to the hand limit, then pass the turn. */
+  | { t: 'endTurn' }
+  | { t: 'passTurn' }
+  | { t: 'checkWin' };
 
 export interface PlayerStats {
   cardsPlayed: number;
