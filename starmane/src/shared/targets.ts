@@ -13,13 +13,17 @@ function destroyable(p: PlayerState): CardRef[] {
   return p.stable.filter((c) => isUnicorn(c) && c.def !== 'thornback');
 }
 
+/** The unicorn cards in the discard pile (Foals never go there). */
+export const discardUnicorns = (state: GameState): Target[] =>
+  onCards(state.discard.filter((c) => kindOf(c) === 'unicorn' || kindOf(c) === 'mythic'));
+
 const RULES: { [T in CardTarget]: (state: GameState, me: PlayerState, others: PlayerState[]) => Target[] | null } = {
   'other-unicorn-destroyable': (_s, _me, others) => onCards(others.flatMap(destroyable)),
   'other-unicorn': (_s, _me, others) => onCards(others.flatMap((p) => p.stable.filter(isUnicorn))),
   'any-stable-card': (s) => onCards(s.players.flatMap((p) => p.stable)),
   'other-player': (_s, _me, others) => others.map((p) => ({ player: p.id })),
   'other-player-with-cards': (_s, _me, others) => playableIf(others.some((p) => p.hand.length > 0)),
-  'discard-unicorn': (s) => onCards(s.discard.filter((c) => kindOf(c) === 'unicorn' || kindOf(c) === 'mythic')),
+  'discard-unicorn': discardUnicorns,
   'self-has-curse': (_s, me) => playableIf(me.stable.some((c) => kindOf(c) === 'curse')),
 };
 

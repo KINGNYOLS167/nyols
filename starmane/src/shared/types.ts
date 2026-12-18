@@ -39,12 +39,19 @@ export interface ChainItem {
 export type Step =
   /** Start of turn: effects, win check, draw 1, action prompt. */
   | { t: 'startTurn' }
+  /** One start-of-turn effect of a card in the player's Stable; skipped if the card has left it. */
+  | { t: 'startEffect'; player: string; card: CardRef }
   | { t: 'draw'; player: string; n: number }
   | { t: 'actionPrompt' }
   /** The response window closed: settle the cancels, discard the responses, then resolve or discard the original. */
   | { t: 'resolveChain' }
-  /** A played card that was not cancelled takes effect: it enters a Stable or, as a spell, resolves into the discard. */
-  | { t: 'resolveCard'; item: ChainItem }
+  /**
+   * The played card on the chain was not cancelled and takes effect. A spell's effect runs while it stays on
+   * the chain; any other card enters a Stable, leaving the chain, and then uses its enter ability.
+   */
+  | { t: 'resolveCard' }
+  /** The resolving spell's effect has finished: it leaves the chain for the discard. */
+  | { t: 'finishSpell' }
   /** After a played card resolved (play already counted): another action if plays are left, else end of turn. */
   | { t: 'afterPlay' }
   /** End of turn: discard down to the hand limit, then pass the turn. */

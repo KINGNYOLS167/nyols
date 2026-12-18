@@ -1,5 +1,6 @@
 import { FOALS, type CardDefId } from '../../src/shared/cards';
 import { run } from '../../src/shared/engine';
+import type { GameEvent } from '../../src/shared/events';
 import type { CardRef, GameState, PlayerState, PlayerStats } from '../../src/shared/types';
 
 export interface ScenarioSpec {
@@ -26,6 +27,8 @@ export interface ScenarioSpec {
    * 'startTurn': runs the start of the active player's turn (effects, win check, draw).
    */
   at?: 'action' | 'startTurn';
+  /** The game rng state, default 1. */
+  rng?: number;
 }
 
 const FILLER: CardDefId[] = ['pebble', 'bramble', 'cinder', 'tidewhisk', 'dunemist', 'frostfern'];
@@ -33,8 +36,9 @@ const FILLER: CardDefId[] = ['pebble', 'bramble', 'cinder', 'tidewhisk', 'dunemi
 /**
  * An exact game position. Players are 'p0'..'pN' named 'P0'..; uids are 'c1', 'c2', …
  * in the order stables, hands, deck, discard, cradle are listed, then the filler deck.
+ * The events of the opening run (e.g. the start of the turn) are pushed to `events`.
  */
-export function scenario(spec: ScenarioSpec): GameState {
+export function scenario(spec: ScenarioSpec, events: GameEvent[] = []): GameState {
   let n = 0;
   const card = (def: CardDefId): CardRef => ({ uid: `c${++n}`, def });
 
@@ -73,10 +77,10 @@ export function scenario(spec: ScenarioSpec): GameState {
     steps: [spec.at === 'startTurn' ? { t: 'startTurn' } : { t: 'actionPrompt' }],
     winners: null,
     stats,
-    rng: 1,
+    rng: spec.rng ?? 1,
     nextPromptId: 1,
     eventSeq: 0,
   };
-  run(state, []);
+  run(state, events);
   return state;
 }

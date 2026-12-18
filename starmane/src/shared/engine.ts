@@ -1,8 +1,10 @@
 import { CARDS, isUnicornKind } from './cards';
 import { chainEffective, isCancel, resolveCancels, responders } from './chain';
+import { applyChoice, handLimit, resolveEffect, runStartEffect, startOfTurnSteps } from './effects';
 import type { GameEvent } from './events';
-import { makeRng, type Rng } from './rng';
+import { makeRng } from './rng';
 import { setupGame } from './setup';
+import { ask, emit, front, playerById, type Ctx } from './stepkit';
 import { sameTarget, targetsFor } from './targets';
 import type { CardRef, GameState, PlayerState, Prompt, Step, Target, Uid } from './types';
 import { unicornCount, winTarget } from './view';
@@ -19,55 +21,12 @@ export type Action = { promptId: number } & (
 
 export type ApplyResult = { ok: true; state: GameState; events: GameEvent[] } | { ok: false; error: string };
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-
-/** What step and action handlers work on. */
-export interface Ctx {
-  state: GameState;
-  events: GameEvent[];
-  /** Resumed from state.rng; written back when the run finishes. */
-  rng: Rng;
-}
-
-// ---- Step machine primitives
-
-export function emit(ctx: Ctx, event: DistributiveOmit<GameEvent, 'seq'>): void {
-  ctx.events.push({ seq: ++ctx.state.eventSeq, ...event } as GameEvent);
-}
-
-/** Sets the prompt, which pauses the run until an action answers it. */
-export function ask(ctx: Ctx, prompt: DistributiveOmit<Prompt, 'id'>): void {
-  ctx.state.prompt = { id: ctx.state.nextPromptId++, ...prompt } as Prompt;
-}
-
-/** Queues steps ahead of everything pending, so they finish before any later step. */
-export function front(state: GameState, ...steps: Step[]): void {
-  state.steps.unshift(...steps);
-}
-
-export function playerById(state: GameState, id: string): PlayerState {
-  const p = state.players.find((x) => x.id === id);
-  if (!p) throw new Error(`No player ${id}`);
-  return p;
-}
-
 function endGame(ctx: Ctx, winners: string[], reason: 'unicorns' | 'deck-empty'): void {
   const { state } = ctx;
   state.winners = winners;
   state.prompt = null;
   state.steps = [];
   emit(ctx, { type: 'gameOver', winners, reason });
-}
-
-// ---- Rule hooks
-
-export function handLimit(_state: GameState, _p: PlayerState): number {
-  return 7;
-}
-
-/** Start-of-turn effects in the player's Stable, in the order they entered. None yet. */
-export function startOfTurnSteps(_state: GameState, _playerId: string): Step[] {
-  return [];
 }
 
 // ---- Steps
@@ -120,6 +79,10 @@ const STEPS: { [T in Step['t']]: (ctx: Ctx, step: StepOf<T>) => void } = {
     );
   },
 
+  startEffect(ctx, { player, card }) {
+    runStartEffect(ctx, player, card);
+  },
+
   draw(ctx, step) {
     drawCards(ctx, step.player, step.n);
   },
@@ -140,32 +103,45 @@ const STEPS: { [T in Step['t']]: (ctx: Ctx, step: StepOf<T>) => void } = {
     const [original] = chain;
     const effective = chainEffective(chain);
     const cancelled = resolveCancels(chain);
-    state.chain = null;
+    const resolves = !cancelled.has(original.card.uid);
+    // An uncancelled original stays on the chain while it resolves.
+    state.chain = resolves ? [original] : null;
     // An effective response always cancels the item beneath it.
     chain.forEach((item, i) => {
       if (i > 0 && effective[i]) state.stats[item.player].cancels++;
     });
     for (const item of chain) if (cancelled.has(item.card.uid)) state.discard.push(item.card);
     emit(ctx, { type: 'chainResolved', original: original.card.uid, cancelled: [...cancelled] });
-    const resolve: Step[] = cancelled.has(original.card.uid) ? [] : [{ t: 'resolveCard', item: original }];
+    const resolve: Step[] = resolves ? [{ t: 'resolveCard' }] : [];
+    // The win check waits until the card's effect, choices included, has finished.
     front(state, ...resolve, { t: 'checkWin' }, { t: 'afterPlay' });
   },
 
-  // Card abilities and spell effects hook in here.
-  resolveCard(ctx, { item }) {
+  resolveCard(ctx) {
     const { state } = ctx;
+    const item = state.chain![0];
     const { card, player } = item;
     const kind = CARDS[card.def].kind;
     if (kind === 'spell') {
-      state.discard.push(card);
-      emit(ctx, { type: 'spellResolved', player, card });
-      return;
+      // Queued before the effect runs, so whatever the effect queues finishes first.
+      front(state, { t: 'finishSpell' });
+    } else {
+      // Unicorns and Blessings join their player's Stable; a Curse joins its target's.
+      const owner = kind === 'curse' ? item.target!.player! : player;
+      state.chain = null;
+      playerById(state, owner).stable.push(card);
+      emit(ctx, { type: 'enteredStable', player: owner, card, how: 'played' });
+      if (isUnicornKind(kind)) state.stats[player].unicornsSummoned++;
     }
-    // Unicorns and Blessings join their player's Stable; a Curse joins its target's.
-    const owner = kind === 'curse' ? item.target!.player! : player;
-    playerById(state, owner).stable.push(card);
-    emit(ctx, { type: 'enteredStable', player: owner, card, how: 'played' });
-    if (isUnicornKind(kind)) state.stats[player].unicornsSummoned++;
+    resolveEffect(ctx, item);
+  },
+
+  finishSpell(ctx) {
+    const { state } = ctx;
+    const [{ card, player }] = state.chain!;
+    state.chain = null;
+    state.discard.push(card);
+    emit(ctx, { type: 'spellResolved', player, card });
   },
 
   afterPlay(ctx) {
@@ -231,8 +207,6 @@ interface ActionRule<T extends Action['type']> {
   /** Checks and performs the action on the copied state; returns a reason to reject it. */
   perform(ctx: Ctx, playerId: string, action: ActionOf<T>): string | undefined;
 }
-
-const notYet = (): string => 'Not available yet';
 
 /** The card `uid` from the player's hand, or undefined. */
 const fromHand = (p: PlayerState, uid: unknown): CardRef | undefined => p.hand.find((c) => c.uid === uid);
@@ -361,7 +335,29 @@ const ACTIONS: { [T in Action['type']]: ActionRule<T> } = {
       return undefined;
     },
   },
-  choose: { answers: 'choose', perform: notYet },
+
+  choose: {
+    answers: 'choose',
+    perform(ctx, playerId, action) {
+      const { state } = ctx;
+      if (state.prompt?.kind !== 'choose') return 'Nothing to choose right now';
+      const { purpose, options, optional } = state.prompt;
+      const choice: unknown = action.choice;
+      if (choice === null) {
+        if (!optional) return 'Pick one of the options';
+        state.prompt = null;
+        return undefined;
+      }
+      // Exactly an option: the same fields, no others.
+      const pick = options.find(
+        (o) => sameTarget(o, choice) && Object.keys(choice as object).length === Object.keys(o).length,
+      );
+      if (!pick) return 'Pick one of the options';
+      state.prompt = null;
+      applyChoice(ctx, purpose, playerId, pick);
+      return undefined;
+    },
+  },
 };
 
 function addressedTo(prompt: Prompt, playerId: string): boolean {

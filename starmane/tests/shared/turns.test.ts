@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CARDS, type CardDefId } from '../../src/shared/cards';
-import { apply, createGame, handLimit, run, type Action, type ApplyResult } from '../../src/shared/engine';
+import { handLimit } from '../../src/shared/effects';
+import { apply, createGame, run, type Action, type ApplyResult } from '../../src/shared/engine';
 import type { GameEvent } from '../../src/shared/events';
 import type { GameState } from '../../src/shared/types';
 import { scenario } from './helpers';
