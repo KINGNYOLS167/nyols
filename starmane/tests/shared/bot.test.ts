@@ -35,7 +35,7 @@ const play = (card: CardRef, target?: Target): Intent =>
 const respond = (card: CardRef): Intent => ({ type: 'respond', card: card.uid });
 const pass: Intent = { type: 'pass' };
 
-/** Six unicorns: one short of the 7 needed with 2 to 5 players. */
+/** Six unicorns: one short of the 7 needed with 2–3 players. */
 const SIX: CardDefId[] = ['foal-1', 'bramble', 'cinder', 'tidewhisk', 'dunemist', 'pebble'];
 
 describe('botDecide on its own turn', () => {

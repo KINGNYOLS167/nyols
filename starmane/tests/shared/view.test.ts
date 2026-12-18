@@ -46,12 +46,18 @@ describe('viewFor', () => {
     expect(eligible).toEqual(['a', 'c']);
   });
 
-  it('win target is 7, or 6 with six players, plus 1 per Fog of Doubt', () => {
+  it('win target is 7 with 2–3 players, 6 with 4–5, 5 with 6, plus 1 per Fog of Doubt', () => {
+    const targets = [2, 3, 4, 5, 6].map((n) => {
+      const s = setupGame(mk(n), 1);
+      return winTarget(s, s.players[0]);
+    });
+    expect(targets).toEqual([7, 7, 6, 6, 5]);
     const s = setupGame(mk(3), 1);
-    expect(winTarget(s, s.players[0])).toBe(7);
     s.players[0].stable.push({ uid: 'zzzz', def: 'fog-of-doubt' });
     expect(winTarget(s, s.players[0])).toBe(8);
     expect(unicornCount(s.players[0])).toBe(1);
-    expect(winTarget(setupGame(mk(6), 1), setupGame(mk(6), 1).players[0])).toBe(6);
+    const six = setupGame(mk(6), 1);
+    six.players[0].stable.push({ uid: 'zzzz', def: 'fog-of-doubt' }, { uid: 'yyyy', def: 'fog-of-doubt' });
+    expect(winTarget(six, six.players[0])).toBe(7);
   });
 });

@@ -312,16 +312,24 @@ describe('turn flow', () => {
     for (const p of ['p0', 'p1']) expect(act(r.state, p, { type: 'draw' }).ok).toBe(false);
   });
 
-  it('every player at their win target shares the win; six players need six', () => {
+  it('every player at their win target shares the win; 4–5 players need six, six players need five', () => {
     const both = scenario({ players: 3, stables: { 0: SEVEN, 2: SEVEN }, active: 1, at: 'startTurn', deck: ['cinder'] });
     expect(both.winners).toEqual(['p0', 'p2']);
 
     const six = SEVEN.slice(0, 6);
-    expect(scenario({ players: 6, stables: { 3: six }, active: 3, at: 'startTurn' }).winners).toEqual(['p3']);
-    const five = scenario({ players: 5, stables: { 3: six }, active: 3, at: 'startTurn', deck: ['cinder'] });
-    expect(five.winners).toBeNull();
-    expect(five.prompt).toMatchObject({ kind: 'action', player: 'p3', canDraw: true });
-    expect(hand(five, 'p3')).toHaveLength(1);
+    const five = SEVEN.slice(0, 5);
+    const startWith = (players: number, stable: typeof six) =>
+      scenario({ players, stables: { 2: stable }, active: 2, at: 'startTurn', deck: ['cinder'] });
+    expect(startWith(3, six).winners).toBeNull();
+    expect(startWith(4, six).winners).toEqual(['p2']);
+    expect(startWith(5, six).winners).toEqual(['p2']);
+    expect(startWith(6, five).winners).toEqual(['p2']);
+    for (const players of [4, 5]) {
+      const short = startWith(players, five);
+      expect(short.winners).toBeNull();
+      expect(short.prompt).toMatchObject({ kind: 'action', player: 'p2', canDraw: true });
+      expect(hand(short, 'p2')).toHaveLength(1);
+    }
   });
 
   it('apply is deterministic', () => {

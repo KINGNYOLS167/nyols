@@ -88,7 +88,7 @@ Resolution, top of the chain down: the top response is effective; each response 
 
 ### Winning
 
-7 unicorns in your Stable (6 with six players); Fog of Doubt adds one for its holder. Win is checked after each effect finishes resolving; the game ends as soon as a check passes, after the current resolution completes. When the deck is empty, the discard pile is shuffled into a new deck. If both are empty when a draw is needed, the game ends and the player with the most unicorns wins (ties share the win).
+7 unicorns in your Stable with 2–3 players, 6 with 4–5 players, 5 with six players; Fog of Doubt adds one for its holder. Win is checked after each effect finishes resolving; the game ends as soon as a check passes, after the current resolution completes. When the deck is empty, the discard pile is shuffled into a new deck. If both are empty when a draw is needed, the game ends and the player with the most unicorns wins (ties share the win).
 
 ### Timers (online fairness)
 

@@ -85,13 +85,14 @@ export function legalActions(state: GameState, playerId: string): Action[] {
 /**
  * What to apply, in order, when the prompt's timer runs out: draw (or end the turn after a play), pass for
  * everyone still eligible, decline an optional choice or take a random option, discard random cards.
- * Pure: random picks come from a copy of the game rng, which is not advanced. Empty when nothing is waiting.
+ * Pure: random picks come from the game rng state mixed with the prompt id, so a public timeout pick does not
+ * reveal the engine's next random value; the game rng is not advanced. Empty when nothing is waiting.
  */
 export function timeoutActions(state: GameState): { player: string; action: Action }[] {
   const prompt = state.prompt;
   if (state.winners || !prompt) return [];
   const promptId = prompt.id;
-  const rng = makeRng(state.rng);
+  const rng = makeRng((state.rng ^ Math.imul(promptId, 0x9e3779b1)) >>> 0);
   switch (prompt.kind) {
     case 'action':
       return [{ player: prompt.player, action: { type: prompt.canDraw ? 'draw' : 'end', promptId } }];

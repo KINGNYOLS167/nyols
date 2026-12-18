@@ -32,8 +32,10 @@ export function unicornCount(p: PlayerState): number {
   return p.stable.filter((c) => isUnicornKind(CARDS[c.def].kind)).length;
 }
 
+/** Unicorns needed to win: 7 with 2–3 players, 6 with 4–5, 5 with 6; one more per Fog of Doubt in the Stable. */
 export function winTarget(state: GameState, p: PlayerState): number {
-  const base = state.players.length === 6 ? 6 : 7;
+  const n = state.players.length;
+  const base = n <= 3 ? 7 : n <= 5 ? 6 : 5;
   return base + p.stable.filter((c) => c.def === 'fog-of-doubt').length;
 }
 

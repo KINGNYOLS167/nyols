@@ -236,6 +236,21 @@ describe('timeoutActions', () => {
     expect(apply(s, 'p0', action).ok).toBe(true);
   });
 
+  it('mixes the prompt id into its random picks, so they do not repeat the engine\'s next random value', () => {
+    const s = ok(act(scenario({ players: 2, hands: { 0: Array<CardDefId>(10).fill('cinder') } }), 'p0', { type: 'draw' }));
+    expect(s.prompt).toMatchObject({ kind: 'discard', count: 4 });
+    // The same state and rng under different prompt ids.
+    const picks = new Set<string>();
+    for (let id = 1; id <= 20; id++) {
+      const t: GameState = { ...s, prompt: { ...s.prompt!, id } };
+      const [{ action }] = timeoutActions(t);
+      expect(timeoutActions(t)).toEqual([{ player: 'p0', action }]);
+      expect(apply(t, 'p0', action).ok).toBe(true);
+      picks.add(JSON.stringify((action as Extract<Action, { type: 'discard' }>).cards));
+    }
+    expect(picks.size).toBeGreaterThan(1);
+  });
+
   it('is empty when nothing is waiting', () => {
     const s = scenario({ players: 2 });
     expect(timeoutActions({ ...s, prompt: null })).toEqual([]);
