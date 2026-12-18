@@ -1,6 +1,9 @@
+import { CARDS, isUnicornKind } from './cards';
+import { chainEffective, isCancel, resolveCancels, responders } from './chain';
 import type { GameEvent } from './events';
 import { makeRng, type Rng } from './rng';
 import { setupGame } from './setup';
+import { sameTarget, targetsFor } from './targets';
 import type { CardRef, GameState, PlayerState, Prompt, Step, Target, Uid } from './types';
 import { unicornCount, winTarget } from './view';
 
@@ -131,6 +134,40 @@ const STEPS: { [T in Step['t']]: (ctx: Ctx, step: StepOf<T>) => void } = {
     });
   },
 
+  resolveChain(ctx) {
+    const { state } = ctx;
+    const chain = state.chain!;
+    const [original] = chain;
+    const effective = chainEffective(chain);
+    const cancelled = resolveCancels(chain);
+    state.chain = null;
+    // An effective response always cancels the item beneath it.
+    chain.forEach((item, i) => {
+      if (i > 0 && effective[i]) state.stats[item.player].cancels++;
+    });
+    for (const item of chain) if (cancelled.has(item.card.uid)) state.discard.push(item.card);
+    emit(ctx, { type: 'chainResolved', original: original.card.uid, cancelled: [...cancelled] });
+    const resolve: Step[] = cancelled.has(original.card.uid) ? [] : [{ t: 'resolveCard', item: original }];
+    front(state, ...resolve, { t: 'checkWin' }, { t: 'afterPlay' });
+  },
+
+  // Card abilities and spell effects hook in here.
+  resolveCard(ctx, { item }) {
+    const { state } = ctx;
+    const { card, player } = item;
+    const kind = CARDS[card.def].kind;
+    if (kind === 'spell') {
+      state.discard.push(card);
+      emit(ctx, { type: 'spellResolved', player, card });
+      return;
+    }
+    // Unicorns and Blessings join their player's Stable; a Curse joins its target's.
+    const owner = kind === 'curse' ? item.target!.player! : player;
+    playerById(state, owner).stable.push(card);
+    emit(ctx, { type: 'enteredStable', player: owner, card, how: 'played' });
+    if (isUnicornKind(kind)) state.stats[player].unicornsSummoned++;
+  },
+
   afterPlay(ctx) {
     front(ctx.state, ctx.state.turn.playsLeft > 0 ? { t: 'actionPrompt' } : { t: 'endTurn' });
   },
@@ -197,6 +234,20 @@ interface ActionRule<T extends Action['type']> {
 
 const notYet = (): string => 'Not available yet';
 
+/** The card `uid` from the player's hand, or undefined. */
+const fromHand = (p: PlayerState, uid: unknown): CardRef | undefined => p.hand.find((c) => c.uid === uid);
+
+/** Opens a response window to the card `actor` just played or responded, or resolves the chain if nobody may answer. */
+function openWindow(ctx: Ctx, actor: string): void {
+  const eligible = responders(ctx.state, actor);
+  if (eligible.length === 0) {
+    front(ctx.state, { t: 'resolveChain' });
+    return;
+  }
+  ask(ctx, { kind: 'respond', eligible, passed: [] });
+  emit(ctx, { type: 'windowOpened', eligible });
+}
+
 const ACTIONS: { [T in Action['type']]: ActionRule<T> } = {
   draw: {
     answers: 'action',
@@ -239,9 +290,77 @@ const ACTIONS: { [T in Action['type']]: ActionRule<T> } = {
     },
   },
 
-  play: { answers: 'action', perform: notYet },
-  respond: { answers: 'respond', perform: notYet },
-  pass: { answers: 'respond', perform: notYet },
+  play: {
+    answers: 'action',
+    perform(ctx, playerId, action) {
+      const { state } = ctx;
+      const p = playerById(state, playerId);
+      const card = fromHand(p, action.card);
+      if (!card) return 'You can only play a card from your hand';
+      const targets = targetsFor(state, playerId, card);
+      let target: Target | undefined;
+      if (targets === null) {
+        if (action.target !== undefined) return 'This card takes no target';
+      } else {
+        if (targets.length === 0)
+          return CARDS[card.def].kind === 'instant'
+            ? 'Instants can only answer a card someone else plays'
+            : 'This card has nothing to act on right now';
+        target = targets.find((t) => sameTarget(t, action.target));
+        if (!target) return 'Pick a target this card can be played on';
+      }
+
+      state.prompt = null;
+      p.hand.splice(p.hand.indexOf(card), 1);
+      state.chain = [{ card, player: playerId, ...(target && { target }) }];
+      state.turn.played++;
+      state.turn.playsLeft--;
+      state.stats[playerId].cardsPlayed++;
+      emit(ctx, { type: 'cardPlayed', player: playerId, card, ...(target && { target }) });
+      openWindow(ctx, playerId);
+      return undefined;
+    },
+  },
+
+  respond: {
+    answers: 'respond',
+    perform(ctx, playerId, action) {
+      const { state } = ctx;
+      if (state.prompt?.kind !== 'respond') return 'No card is waiting for an answer';
+      if (state.prompt.passed.includes(playerId)) return 'You already passed on this card';
+      const p = playerById(state, playerId);
+      const card = fromHand(p, action.card);
+      if (!card) return 'You can only respond with a card from your hand';
+      if (!isCancel(card.def)) return 'Only Hold Your Horses or Final Word can answer a card';
+
+      state.prompt = null;
+      p.hand.splice(p.hand.indexOf(card), 1);
+      state.chain!.push({ card, player: playerId });
+      emit(ctx, { type: 'responded', player: playerId, card });
+      // Final Word can't be cancelled, so nobody gets to answer it.
+      if (card.def === 'final-word') front(state, { t: 'resolveChain' });
+      else openWindow(ctx, playerId);
+      return undefined;
+    },
+  },
+
+  pass: {
+    answers: 'respond',
+    perform(ctx, playerId) {
+      const { state } = ctx;
+      const prompt = state.prompt;
+      if (prompt?.kind !== 'respond') return 'No card is waiting for an answer';
+      if (prompt.passed.includes(playerId)) return 'You already passed on this card';
+      // The window stays open under the same prompt id until everyone eligible has passed.
+      prompt.passed.push(playerId);
+      emit(ctx, { type: 'passed', player: playerId });
+      if (prompt.passed.length === prompt.eligible.length) {
+        state.prompt = null;
+        front(state, { t: 'resolveChain' });
+      }
+      return undefined;
+    },
+  },
   choose: { answers: 'choose', perform: notYet },
 };
 
@@ -251,8 +370,16 @@ function addressedTo(prompt: Prompt, playerId: string): boolean {
 
 const reject = (error: string): ApplyResult => ({ ok: false, error });
 
+/** Whether an action from the wire has the fields every action needs. Each rule checks the rest. */
+function wellFormed(action: unknown): boolean {
+  if (typeof action !== 'object' || action === null) return false;
+  const a = action as Record<string, unknown>;
+  return typeof a.type === 'string' && typeof a.promptId === 'number';
+}
+
 /** Applies a player's action to a copy of the state. The input is never changed. */
 export function apply(input: GameState, playerId: string, action: Action): ApplyResult {
+  if (!wellFormed(action)) return reject('That action is missing its type or prompt id');
   if (input.winners) return reject('The game is over');
   const prompt = input.prompt;
   if (!prompt) return reject('Nothing to answer right now');

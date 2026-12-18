@@ -8,12 +8,19 @@ export interface ScenarioSpec {
   hands?: Record<number, CardDefId[]>;
   /** Seat → Stable, used exactly. Unlisted seats get their own Foal. */
   stables?: Record<number, CardDefId[]>;
-  /** Top first. Empty when omitted. */
+  /**
+   * Top first. When omitted: 20 plain unicorns whose uids come after every other card's,
+   * so a scenario can run into later turns. Pass `[]` for an empty deck.
+   */
   deck?: CardDefId[];
   /** Bottom first (the last card is on top). Empty when omitted. */
   discard?: CardDefId[];
   /** Active seat, default 0. */
   active?: number;
+  /** Cards already played this action, default 0. */
+  played?: number;
+  /** Plays left this action, default 1. */
+  playsLeft?: number;
   /**
    * 'action' (default): sitting at the active player's action prompt, no draw made.
    * 'startTurn': runs the start of the active player's turn (effects, win check, draw).
@@ -21,9 +28,11 @@ export interface ScenarioSpec {
   at?: 'action' | 'startTurn';
 }
 
+const FILLER: CardDefId[] = ['pebble', 'bramble', 'cinder', 'tidewhisk', 'dunemist', 'frostfern'];
+
 /**
  * An exact game position. Players are 'p0'..'pN' named 'P0'..; uids are 'c1', 'c2', …
- * in the order stables, hands, deck, discard, cradle are listed.
+ * in the order stables, hands, deck, discard, cradle are listed, then the filler deck.
  */
 export function scenario(spec: ScenarioSpec): GameState {
   let n = 0;
@@ -42,6 +51,7 @@ export function scenario(spec: ScenarioSpec): GameState {
   const discard = (spec.discard ?? []).map(card);
   const placed = new Set(players.flatMap((p) => p.stable.map((c) => c.def)));
   const cradle = FOALS.filter((f) => !placed.has(f)).map(card);
+  if (!spec.deck) deck.push(...Array.from({ length: 20 }, (_, i) => card(FILLER[i % FILLER.length])));
 
   const stats: Record<string, PlayerStats> = {};
   for (const p of players)
@@ -52,7 +62,12 @@ export function scenario(spec: ScenarioSpec): GameState {
     deck,
     discard,
     cradle,
-    turn: { player: players[spec.active ?? 0].id, number: 1, playsLeft: 1, played: 0 },
+    turn: {
+      player: players[spec.active ?? 0].id,
+      number: 1,
+      playsLeft: spec.playsLeft ?? 1,
+      played: spec.played ?? 0,
+    },
     prompt: null,
     chain: null,
     steps: [spec.at === 'startTurn' ? { t: 'startTurn' } : { t: 'actionPrompt' }],

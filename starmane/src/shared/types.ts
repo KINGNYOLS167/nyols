@@ -41,6 +41,10 @@ export type Step =
   | { t: 'startTurn' }
   | { t: 'draw'; player: string; n: number }
   | { t: 'actionPrompt' }
+  /** The response window closed: settle the cancels, discard the responses, then resolve or discard the original. */
+  | { t: 'resolveChain' }
+  /** A played card that was not cancelled takes effect: it enters a Stable or, as a spell, resolves into the discard. */
+  | { t: 'resolveCard'; item: ChainItem }
   /** After a played card resolved (play already counted): another action if plays are left, else end of turn. */
   | { t: 'afterPlay' }
   /** End of turn: discard down to the hand limit, then pass the turn. */

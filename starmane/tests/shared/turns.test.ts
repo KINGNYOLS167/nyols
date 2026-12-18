@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CardDefId } from '../../src/shared/cards';
+import { CARDS, type CardDefId } from '../../src/shared/cards';
 import { apply, createGame, handLimit, run, type Action, type ApplyResult } from '../../src/shared/engine';
 import type { GameEvent } from '../../src/shared/events';
 import type { GameState } from '../../src/shared/types';
@@ -141,6 +141,7 @@ describe('turn flow', () => {
     const other = state.players.find((p) => p.id !== active)!.id;
     const id = state.prompt!.id;
     const uid = hand(state, active)[0].uid;
+    const notYours = hand(state, other)[0].uid;
     const rejected: [string, Action][] = [
       [other, { promptId: id, type: 'draw' }],
       ['stranger', { promptId: id, type: 'draw' }],
@@ -148,7 +149,7 @@ describe('turn flow', () => {
       [active, { promptId: id - 1, type: 'draw' }],
       [active, { promptId: id, type: 'end' }],
       [active, { promptId: id, type: 'discard', cards: [] }],
-      [active, { promptId: id, type: 'play', card: uid }],
+      [active, { promptId: id, type: 'play', card: notYours }],
       [active, { promptId: id, type: 'respond', card: uid }],
       [active, { promptId: id, type: 'pass' }],
       [active, { promptId: id, type: 'choose', choice: null }],
@@ -165,6 +166,45 @@ describe('turn flow', () => {
     const r = ok(apply(state, active, { promptId: id, type: 'draw' }));
     expect(state).toEqual(before);
     expect(apply(r.state, active, { promptId: id, type: 'draw' }).ok).toBe(false);
+  });
+
+  it('malformed actions are rejected, not thrown', () => {
+    const s = scenario({ players: 2 });
+    const before = structuredClone(s);
+    const id = s.prompt!.id;
+    const junk: unknown[] = [
+      null,
+      undefined,
+      42,
+      'draw',
+      [],
+      {},
+      { type: 'draw' },
+      { promptId: id },
+      { type: 7, promptId: id },
+      { type: 'draw', promptId: String(id) },
+    ];
+    for (const action of junk) {
+      const r = apply(s, 'p0', action as Action);
+      expect(r.ok, JSON.stringify(action)).toBe(false);
+      if (!r.ok) expect(r.error).toMatch(/\w/);
+    }
+    expect(s).toEqual(before);
+  });
+
+  it('a scenario without a deck gets plain unicorns numbered after every other card', () => {
+    const s = scenario({ players: 2, hands: { 0: ['starfall'] }, discard: ['wishing-well'] });
+    // Stables c1-c2, hand c3, discard c4, cradle c5-c8, then the filler deck.
+    expect(hand(s, 'p0')[0].uid).toBe('c3');
+    expect(s.discard[0].uid).toBe('c4');
+    expect(s.cradle.map((c) => c.uid)).toEqual(['c5', 'c6', 'c7', 'c8']);
+    expect(s.deck.map((c) => c.uid)).toEqual(Array.from({ length: 20 }, (_, i) => `c${i + 9}`));
+    expect(s.deck.every((c) => CARDS[c.def].kind === 'unicorn')).toBe(true);
+    expect(scenario({ players: 2, deck: [] }).deck).toEqual([]);
+
+    const later = scenario({ players: 2, played: 1, playsLeft: 1 });
+    expect(later.turn).toMatchObject({ played: 1, playsLeft: 1 });
+    expect(later.prompt).toMatchObject({ kind: 'action', canDraw: false, canEnd: true });
   });
 
   it('after a play the player may end the turn but no longer draw instead', () => {
@@ -195,7 +235,7 @@ describe('turn flow', () => {
   });
 
   it('empty deck reshuffles the discard', () => {
-    const s = scenario({ players: 2, discard: ['bramble', 'cinder', 'pebble'] });
+    const s = scenario({ players: 2, deck: [], discard: ['bramble', 'cinder', 'pebble'] });
     const pile = s.discard.map((c) => c.uid);
     const r = ok(act(s, 'p0', { type: 'draw' }));
     expect(types(r.events).slice(0, 3)).toEqual(['deckReshuffled', 'drew', 'turnEnded']);
@@ -213,7 +253,7 @@ describe('turn flow', () => {
 
   it('the reshuffled order comes from the game rng', () => {
     const order = (rng: number) => {
-      const s = scenario({ players: 2, discard: SEVEN });
+      const s = scenario({ players: 2, deck: [], discard: SEVEN });
       s.rng = rng;
       return ok(act(s, 'p0', { type: 'draw' })).state.deck.map((c) => c.def);
     };
@@ -242,6 +282,7 @@ describe('turn flow', () => {
     const s = scenario({
       players: 3,
       stables: { 0: ['foal-1', 'bramble'], 1: ['foal-2', 'golden-horseshoe', 'cinder'], 2: ['foal-3', 'bog-chains'] },
+      deck: [],
     });
     const r = ok(act(s, 'p0', { type: 'draw' }));
     expect(r.events).toEqual([{ seq: 1, type: 'gameOver', winners: ['p0', 'p1'], reason: 'deck-empty' }]);
@@ -251,7 +292,7 @@ describe('turn flow', () => {
     expect(act(r.state, 'p1', { type: 'draw' }).ok).toBe(false);
     expect(apply(r.state, 'p0', { promptId: 1, type: 'draw' }).ok).toBe(false);
 
-    const lone = scenario({ players: 2, stables: { 1: ['foal-2', 'pebble'] } });
+    const lone = scenario({ players: 2, stables: { 1: ['foal-2', 'pebble'] }, deck: [] });
     expect(ok(act(lone, 'p0', { type: 'draw' })).state.winners).toEqual(['p1']);
   });
 
